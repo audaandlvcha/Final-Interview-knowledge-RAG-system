@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <title>面试题库 RAG 助手</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { max-width: 750px; margin: 30px auto; font-family: -apple-system, sans-serif; background: #f5f5f5; }
+    h2 { text-align: center; margin-bottom: 15px; }
+    #chat { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 15px; height: 420px; overflow-y: auto; margin-bottom: 12px; }
+    #chat p { margin-bottom: 10px; line-height: 1.6; }
+    .user { color: #2563eb; }
+    .bot { color: #16a34a; }
+    .tool { color: #9333ea; font-style: italic; }
+    #input-row { display: flex; gap: 8px; }
+    #q { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 15px; }
+    button { padding: 10px 18px; border: none; border-radius: 6px; background: #2563eb; color: #fff; font-size: 15px; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    #mode { font-size: 12px; color: #888; text-align: center; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <h2>🤖 面试题库 RAG 助手</h2>
+  <div id="mode">普通模式（REST）| 试试："出3道Python题" / "统计深度学习有多少条" / "解释一下过拟合"</div>
+  <div id="chat"></div>
+  <div id="input-row">
+    <input id="q" placeholder="问一道面试题，或试试工具命令..." onkeydown="if(event.key==='Enter') ask()">
+    <button onclick="ask()">发送</button>
+  </div>
+
+  <script>
+    let isStreaming = false;
+
+    async function ask() {
+      const q = document.getElementById("q").value.trim();
+      if (!q || isStreaming) return;
+      document.getElementById("q").value = "";
+
+      append("🙋 " + q, "user");
+
+      // 检查是否是工具类请求，走 REST（不流式）
+      const toolKeywords = ["出题", "来几道", "题目", "抽题", "随机", "多少条", "几条", "统计", "数量", "有几个"];
+      const isTool = toolKeywords.some(kw => q.includes(kw));
+
+      if (isTool) {
+        const res = await fetch("/api/query", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: q })
+        });
+        const data = await res.json();
+        append("🤖 " + data.answer, data.status === "function_call" ? "tool" : "bot");
+        return;
+      }
+
+      // 知识类请求走 SSE 流式
+      isStreaming = true;
+      const msgDiv = append("🤖 ", "bot");
+      try {
+        const res = await fetch(`/api/query/stream?q=${encodeURIComponent(q)}`);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const text = decoder.decode(value).replace(/^data: /gm, "").replace("[DONE]", "");
+          msgDiv.textContent += text;
+          document.getElementById("chat").scrollTop = document.getElementById("chat").scrollHeight;
+        }
+      } catch (e) {
+        msgDiv.textContent += "（流式中断：" + e.message + "）";
+      }
+      isStreaming = false;
+    }
+
+    function append(msg, cls) {
+      const div = document.createElement("p");
+      div.className = cls;
+      div.textContent = msg;
+      document.getElementById("chat").appendChild(div);
+      document.getElementById("chat").scrollTop = document.getElementById("chat").scrollHeight;
+      return div;
+    }
+  </script>
+</body>
+</html>
